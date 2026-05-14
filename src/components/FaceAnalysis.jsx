@@ -291,7 +291,7 @@ const FaceAnalysis = ({ onComplete, onCancel }) => {
                       <RefreshCw size={32} className="text-primary" />
                     </motion.div>
                     <p className="text-lg font-bold">Deep Analysing Facial Patterns...</p>
-                    <p className="text-xs text-slate-500 font-bold uppercase tracking-widest mt-1">OpenRouter Vision Intelligence</p>
+                    <p className="text-xs text-slate-500 font-bold uppercase tracking-widest mt-1">Groq Vision Intelligence</p>
                   </div>
                 ) : (
                   <>

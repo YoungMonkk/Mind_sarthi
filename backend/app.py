@@ -479,7 +479,7 @@ def generate_recovery_plan_ai(user_id, user_message, risk_level, sentiment, cont
     """
     
     try:
-        # Re-use OpenRouter logic
+        # Re-use Groq logic
         response = ai_client.chat.completions.create(
             model="llama-3.3-70b-versatile",
             messages=[{"role": "system", "content": "You are a helpful mental health assistant that outputs only JSON."},
@@ -825,7 +825,7 @@ def test_ai():
         return jsonify({"status": "error", "message": "AI client not initialized"}), 500
     try:
         response = ai_client.chat.completions.create(
-            model="openrouter/free", # OpenRouter model name
+            model="llama-3.3-70b-versatile", # Groq model name
             messages=[{"role": "user", "content": "Say 'System is Alive!'"}]
         )
         return jsonify({"status": "success", "response": response.choices[0].message.content.strip()})
@@ -1020,7 +1020,7 @@ def chat():
         sentiment_label = "NEUTRAL"
         
         # CPU Optimization: AI is much faster at remote inference than local CPU
-        # Skip slow transformer model if OpenRouter is active
+        # Skip slow transformer model if Groq is active
         if not ai_client and sentiment_pipeline:
             try:
                 sentiment_result = sentiment_pipeline(user_message)
@@ -1212,7 +1212,7 @@ def voice_chat():
         sentiment_result = None
         sentiment_label = "NEUTRAL"
         # CPU Optimization: AI is much faster at remote inference than local CPU
-        # Skip slow transformer model if OpenRouter is active
+        # Skip slow transformer model if Groq is active
         if not ai_client and sentiment_pipeline:
             try:
                 sentiment_result = sentiment_pipeline(user_message)
@@ -1793,7 +1793,7 @@ def analyze_face():
             })
 
         response = ai_client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model="llama-3.2-90b-vision-preview",
             messages=[{
                 "role": "system",
                 "content": "You are a clinical neuro-ophthalmologist and psychologist specializing in expression analysis. Output ONLY raw JSON."
