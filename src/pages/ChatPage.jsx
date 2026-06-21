@@ -8,7 +8,6 @@ import {
   Volume2, VolumeX, Download, ArrowRight, Sparkles,
   Command, Smile, Paperclip, MoreHorizontal
 } from 'lucide-react';
-import axios from 'axios';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import RecoveryPlan from '../components/RecoveryPlan';
@@ -18,6 +17,7 @@ import ThemeToggle from '../components/common/ThemeToggle';
 import LiveExercisePanel from '../components/LiveExercisePanel';
 import FaceAnalysis from '../components/FaceAnalysis';
 import { Camera as CameraIcon } from 'lucide-react';
+import api from '../api';
 
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -76,9 +76,7 @@ const ChatPage = () => {
 
         const fetchHistory = async () => {
             try {
-                const response = await axios.get('http://localhost:5000/chat/history', {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
+                const response = await api.get('/api/chat/history');
                 
                 if (response.data && response.data.length > 0) {
                     setMessages(response.data);
@@ -159,7 +157,7 @@ const ChatPage = () => {
             const pos = await new Promise((res, rej) => 
                 navigator.geolocation.getCurrentPosition(p => res({lat:p.coords.latitude, lng:p.coords.longitude}), rej)
             );
-            const response = await axios.post('http://localhost:5000/emergency-confirm', pos, {headers:{Authorization:`Bearer ${token}`}});
+            const response = await api.post('/api/emergency-confirm', pos);
             setCrisisData(response.data);
             setShowConsent(false);
             setMessages(prev => [...prev, {
@@ -191,7 +189,7 @@ const ChatPage = () => {
         setIsTyping(true);
 
         try {
-            const resp = await axios.post('http://localhost:5000/chat', {message:userText}, {headers:{Authorization:`Bearer ${token}`}});
+            const resp = await api.post('/api/chat', {message:userText});
             const botMsg = { 
                 id: Date.now()+1, 
                 type:'bot', 
@@ -302,10 +300,10 @@ const ChatPage = () => {
                                     exercise={activeExercise} 
                                     onComplete={async () => {
                                         try {
-                                            await axios.post('http://localhost:5000/record-exercise', {
+                                            await api.post('/api/record-exercise', {
                                                 exercise_type: activeExercise.type,
                                                 completed: true
-                                            }, { headers: { Authorization: `Bearer ${token}` } });
+                                            });
                                             
                                             // Add bot message about completion
                                             setMessages(prev => [...prev, {

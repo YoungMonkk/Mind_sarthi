@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import api from '../api';
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const recognition = SpeechRecognition ? new SpeechRecognition() : null;
@@ -109,12 +110,8 @@ const ChatBotWidget = () => {
         setInputValue('');
         setIsTyping(true);
         try {
-            const response = await fetch('http://localhost:5000/chat', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ message: userText }),
-            });
-            const data = await response.json();
+            const response = await api.post('/api/chat', { message: userText });
+            const data = response.data;
             const botMsg = {
                 id: Date.now() + 1,
                 type: 'bot',

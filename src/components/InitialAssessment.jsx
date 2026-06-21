@@ -2,11 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
     Brain, CheckCircle2, ChevronRight, Activity, 
-    AlertTriangle, ShieldCheck, Heart, Sparkles 
+    AlertTriangle, ShieldCheck, Heart, Sparkles, X
 } from 'lucide-react';
 import api from '../api';
 
-const InitialAssessment = ({ onComplete }) => {
+const InitialAssessment = ({ onComplete, onClose }) => {
     const [step, setStep] = useState(0);
     const [questions, setQuestions] = useState([]);
     const [responses, setResponses] = useState([]);
@@ -60,7 +60,14 @@ const InitialAssessment = ({ onComplete }) => {
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }}
                 className="fixed inset-0 z-[2000] flex items-center justify-center bg-slate-900/90 backdrop-blur-xl p-6"
             >
-                <div className="max-w-2xl w-full bg-white dark:bg-slate-900 rounded-[3rem] p-12 shadow-2xl border border-white/10 text-center">
+                <div className="max-w-2xl w-full bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-[3rem] p-12 shadow-2xl border border-white/10 text-center relative">
+                    <button
+                        onClick={onClose}
+                        className="absolute top-6 right-6 p-3 rounded-2xl bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 transition-colors"
+                        aria-label="Close assessment"
+                    >
+                        <X size={20} />
+                    </button>
                     <div className="w-20 h-20 bg-primary/10 text-primary rounded-3xl flex items-center justify-center mx-auto mb-8">
                         <ShieldCheck size={40} />
                     </div>
@@ -107,7 +114,14 @@ const InitialAssessment = ({ onComplete }) => {
                 initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
                 className="fixed inset-0 z-[2000] flex items-center justify-center bg-slate-900/90 backdrop-blur-xl p-6"
             >
-                <div className="max-w-2xl w-full bg-white dark:bg-slate-900 rounded-[3rem] p-12 shadow-2xl border border-white/10 text-center">
+                <div className="max-w-2xl w-full bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-[3rem] p-12 shadow-2xl border border-white/10 text-center relative">
+                    <button
+                        onClick={onClose}
+                        className="absolute top-6 right-6 p-3 rounded-2xl bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 transition-colors"
+                        aria-label="Close assessment"
+                    >
+                        <X size={20} />
+                    </button>
                     <div className={`w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-8 shadow-2xl ${
                         result.risk_level === 'Low' ? 'bg-emerald-500/10 text-emerald-500 shadow-emerald-500/20' :
                         result.risk_level === 'Moderate' ? 'bg-amber-500/10 text-amber-500 shadow-amber-500/20' :
@@ -172,7 +186,14 @@ const InitialAssessment = ({ onComplete }) => {
             initial={{ opacity: 0 }} animate={{ opacity: 1 }}
             className="fixed inset-0 z-[2000] flex items-center justify-center bg-slate-900/90 backdrop-blur-xl p-6"
         >
-            <div className="max-w-2xl w-full bg-white dark:bg-slate-900 rounded-[3rem] p-12 shadow-2xl border border-white/10 relative overflow-hidden">
+            <div className="max-w-2xl w-full bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-[3rem] p-12 shadow-2xl border border-white/10 relative overflow-hidden">
+                <button
+                    onClick={onClose}
+                    className="absolute top-6 right-6 z-10 p-3 rounded-2xl bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 transition-colors"
+                    aria-label="Close assessment"
+                >
+                    <X size={20} />
+                </button>
                 {/* Progress Bar */}
                 <div className="absolute top-0 left-0 right-0 h-2 bg-slate-100 dark:bg-white/5">
                     <motion.div 
@@ -194,7 +215,7 @@ const InitialAssessment = ({ onComplete }) => {
                         exit={{ x: -20, opacity: 0 }}
                         className="min-h-[300px] flex flex-col justify-center"
                     >
-                        <h3 className="text-3xl font-black tracking-tight mb-12 leading-tight">
+                        <h3 className="text-3xl font-black tracking-tight mb-12 leading-tight text-slate-900 dark:text-white">
                             {currentQuestion?.text}
                         </h3>
 

@@ -9,6 +9,7 @@ import {
     Tooltip, ResponsiveContainer, BarChart, Bar, Cell,
     PieChart, Pie, Legend
 } from 'recharts';
+import SafeResponsiveChart from './common/SafeResponsiveChart';
 
 const DashboardPreview = () => {
     const [activeTab, setActiveTab] = useState('stress_prod');
@@ -116,7 +117,8 @@ const DashboardPreview = () => {
                                         </div>
 
                                         <div className="h-[350px] w-full">
-                                            <ResponsiveContainer width="100%" height="100%">
+                                            <SafeResponsiveChart className="h-full w-full">
+                                            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={350}>
                                                 <AreaChart data={analyticsData}>
                                                     <defs>
                                                         <linearGradient id="prevStress" x1="0" y1="0" x2="0" y2="1">
@@ -136,6 +138,7 @@ const DashboardPreview = () => {
                                                     <Area type="monotone" dataKey="productivity" stroke="#175dc5" strokeWidth={4} fill="url(#prevProd)" />
                                                 </AreaChart>
                                             </ResponsiveContainer>
+                                            </SafeResponsiveChart>
                                         </div>
 
                                         <div className="p-6 bg-slate-50 dark:bg-white/5 rounded-[2rem] border border-slate-100 dark:border-white/10">
@@ -160,7 +163,8 @@ const DashboardPreview = () => {
                                         </div>
 
                                         <div className="h-[350px] w-full">
-                                            <ResponsiveContainer width="100%" height="100%">
+                                            <SafeResponsiveChart className="h-full w-full">
+                                            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={350}>
                                                 <BarChart data={analyticsData}>
                                                     <CartesianGrid strokeDasharray="3 3" vertical={false} strokeOpacity={0.05} />
                                                     <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 11, fontWeight: 700, fill: '#94a3b8' }} />
@@ -172,6 +176,7 @@ const DashboardPreview = () => {
                                                     <Bar dataKey="mood" radius={[10, 10, 0, 0]} fill="#ff1d24" fillOpacity={0.4} />
                                                 </BarChart>
                                             </ResponsiveContainer>
+                                            </SafeResponsiveChart>
                                         </div>
 
                                         <div className="p-6 bg-slate-50 dark:bg-white/5 rounded-[2rem] border border-slate-100 dark:border-white/10">
@@ -194,7 +199,8 @@ const DashboardPreview = () => {
 
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
                                             <div className="h-[300px]">
-                                                <ResponsiveContainer width="100%" height="100%">
+                                                <SafeResponsiveChart className="h-full w-full">
+                                                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={300}>
                                                     <PieChart>
                                                         <Pie 
                                                             data={issueDist} 
@@ -211,6 +217,7 @@ const DashboardPreview = () => {
                                                         <Tooltip />
                                                     </PieChart>
                                                 </ResponsiveContainer>
+                                                </SafeResponsiveChart>
                                             </div>
                                             <div className="space-y-4">
                                                 {issueDist.map((item, i) => (

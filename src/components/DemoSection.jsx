@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Send, Bot, User, BrainCircuit, AlertTriangle } from 'lucide-react';
+import api from '../api';
 
 const DemoSection = () => {
     const [messages, setMessages] = useState([
@@ -49,19 +50,8 @@ const DemoSection = () => {
         setIsTyping(true);
 
         try {
-            const response = await fetch('http://localhost:5000/chat', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ message: userText }),
-            });
-
-            if (!response.ok) {
-                throw new Error(`API error: ${response.status}`);
-            }
-
-            const data = await response.json();
+            const response = await api.post('/api/chat', { message: userText });
+            const data = response.data;
 
             const botMsg = {
                 id: Date.now() + 1,
@@ -76,7 +66,7 @@ const DemoSection = () => {
 
         } catch (error) {
             console.error("Chat API error:", error);
-            setApiError("Failed to connect to AI server. Please ensure the Flask backend is running on port 5000.");
+            setApiError("Failed to connect to AI server. Please ensure the Flask backend is running on port 5001.");
 
             // Add fallback message so UI doesn't break
             const fallbackMsg = {

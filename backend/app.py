@@ -1,11 +1,12 @@
 print("--- BACKEND STARTING ---")
 from flask import Flask, request, jsonify, send_file
-from flask_cors import CORS
+from flask_cors import CORS, cross_origin
 from transformers import pipeline
 from flask_bcrypt import Bcrypt
-from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
+from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity, verify_jwt_in_request
 import pymongo
 from bson.objectid import ObjectId
+from bson.errors import InvalidId
 import os
 import traceback
 import datetime
@@ -35,15 +36,38 @@ from concurrent.futures import ThreadPoolExecutor
 
 # Force load .env from the current script directory
 env_path = os.path.join(os.path.dirname(__file__), '.env')
-load_dotenv(dotenv_path=env_path)
+load_dotenv(dotenv_path=env_path, override=True)
 print(f"DEBUG: Loaded .env from {env_path}")
-print(f"DEBUG: GROQ_API_KEY value: {os.getenv('GROQ_API_KEY')[:5] if os.getenv('GROQ_API_KEY') else 'NONE'}")
 
 app = Flask(__name__)
+app.config["CORS_HEADERS"] = "Content-Type, Authorization"
 # Robust CORS with credentials support and preflight handling. Required for deployment.
-allowed_origins = [os.getenv('FRONTEND_URL', 'http://localhost:5173'), "http://localhost:5173", "https://mind-saarthi-silk.vercel.app"]
-CORS(app, resources={r"/*": {"origins": allowed_origins}}, supports_credentials=True)
-socketio = SocketIO(app, cors_allowed_origins=allowed_origins)
+allowed_origins = list({
+    os.getenv('FRONTEND_URL', 'http://localhost:5173').rstrip('/'),
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://mind-saarthi-silk.vercel.app",
+})
+CORS(
+    app,
+    resources={r"/*": {"origins": allowed_origins}},
+    supports_credentials=True,
+    allow_headers=["Content-Type", "Authorization"],
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+)
+socketio = SocketIO(app, cors_allowed_origins=allowed_origins, async_mode="threading")
+
+
+@app.after_request
+def add_cors_headers(response):
+    origin = request.headers.get("Origin", "").rstrip("/")
+    if origin in allowed_origins:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        response.headers["Vary"] = "Origin"
+    return response
 
 @app.route("/api/reverse-geocode", methods=["GET"])
 def reverse_geocode():
@@ -207,7 +231,7 @@ jwt = JWTManager(app)
 # Groq AI Chatbot Configuration
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 ai_client = None
-if GROQ_API_KEY and GROQ_API_KEY not in ["", "your_api_key_here"]:
+if GROQ_API_KEY and GROQ_API_KEY not in ["", "your_api_key_here", "your_groq_api_key"]:
     try:
         ai_client = OpenAI(
             base_url="https://api.groq.com/openai/v1",
@@ -244,15 +268,23 @@ session_reports_collection = None
 risk_history_collection = None
 daily_progress_collection = None
 analytics_collection = None
+personality_collection = None
+emotional_trend_collection = None
+crisis_events_collection = None
 
 # MongoDB Connection
-MONGO_URI = os.getenv("MONGO_URI")
-print(f"Connecting to MongoDB...")
+MONGO_URI = os.getenv("MONGO_URI", "").strip()
+MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "mindsaarthi").strip() or "mindsaarthi"
+print("Connecting to MongoDB...")
 try:
-    
-    client = pymongo.MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000, TLS = True)
-    print(client.list_database_names()) # trigger exception if down
-    db = client["mindsaarthi"]
+    if not MONGO_URI:
+        raise ValueError("MONGO_URI is missing in backend/.env")
+
+    # Let the connection string define TLS/SSL behavior so both local MongoDB
+    # and MongoDB Atlas URLs work without code changes.
+    client = pymongo.MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
+    client.admin.command("ping")
+    db = client[MONGO_DB_NAME]
     users_collection = db["users"]
     chats_collection = db["chats"]
     assessment_collection = db["assessments"]
@@ -264,16 +296,57 @@ try:
     personality_collection = db["personality_profiles"]
     emotional_trend_collection = db["emotional_trend"]
     crisis_events_collection = db["crisis_events"]
-    print("Successfully connected to MongoDB.")
+    print(f"Successfully connected to MongoDB database '{MONGO_DB_NAME}'.")
     db_con = True
-except pymongo.errors.ServerSelectionTimeoutError:
-    print("FAILED to connect to MongoDB. Make sure mongod is running!")
+except Exception as e:
+    print(f"FAILED to connect to MongoDB: {e}")
     print("App will run in MOCK mode to prevent crashing.")
     db_con = False
 
 # Fallback memory arrays if MongoDB is not running
 mock_users = []
 mock_chats = []
+
+
+def find_user_by_id(user_id):
+    if db_con and users_collection is not None:
+        try:
+            user = users_collection.find_one({"_id": ObjectId(user_id)})
+            if user:
+                return user
+        except (InvalidId, TypeError):
+            pass
+    return next((u for u in mock_users if str(u.get("_id")) == str(user_id)), None)
+
+
+def update_user_by_id(user_id, update_fields):
+    if db_con and users_collection is not None:
+        try:
+            result = users_collection.update_one({"_id": ObjectId(user_id)}, {"$set": update_fields})
+            if result.matched_count:
+                return
+        except (InvalidId, TypeError):
+            pass
+
+    user = find_user_by_id(user_id)
+    if user:
+        user.update(update_fields)
+
+
+def get_optional_user_id():
+    try:
+        verify_jwt_in_request(optional=True)
+        return get_jwt_identity()
+    except Exception as exc:
+        print(f"Optional JWT ignored: {exc}")
+        return None
+
+
+def get_request_user_id():
+    forwarded_user_id = (request.headers.get("X-User-Id") or "").strip()
+    if forwarded_user_id:
+        return forwarded_user_id
+    return get_optional_user_id()
 
 # Initialize Demo User
 try:
@@ -299,13 +372,40 @@ except Exception as e:
     print("Demo user init failed:", e)
 
 # Load sentiment-analysis pipeline (uses distilbert internally, outputs POSITIVE/NEGATIVE)
-print("Loading NLP pipeline... This may take a moment.")
-try:
-    sentiment_pipeline = pipeline("sentiment-analysis", model="distilbert-base-uncased-finetuned-sst-2-english")
-    print("Pipeline loaded!")
-except Exception as e:
-    print(f"Error loading pipeline: {e}")
-    sentiment_pipeline = None
+# Skipping heavy local download if preferred, using Groq fallback instead.
+USE_LOCAL_NLP = os.getenv("USE_LOCAL_NLP", "false").lower() == "true"
+sentiment_pipeline = None
+
+if USE_LOCAL_NLP:
+    print("Loading NLP pipeline... This may take a moment.")
+    try:
+        sentiment_pipeline = pipeline("sentiment-analysis", model="distilbert-base-uncased-finetuned-sst-2-english")
+        print("Pipeline loaded!")
+    except Exception as e:
+        print(f"Error loading pipeline: {e}")
+else:
+    print("Local NLP skipped (USE_LOCAL_NLP=false). Using AI Client for sentiment analysis.")
+
+def get_sentiment(text):
+    """Unified sentiment analyzer with Local and AI fallbacks."""
+    if sentiment_pipeline:
+        try:
+            return sentiment_pipeline(text)
+        except: pass
+    
+    if ai_client:
+        try:
+            prompt = f"Analyze the sentiment of this mental health chat message: '{text}'. Respond ONLY with 'POSITIVE' or 'NEGATIVE'."
+            response = ai_client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=[{"role": "user", "content": prompt}]
+            )
+            label = response.choices[0].message.content.strip().upper()
+            if "POSITIVE" in label: return [{"label": "POSITIVE", "score": 0.99}]
+            if "NEGATIVE" in label: return [{"label": "NEGATIVE", "score": 0.99}]
+        except: pass
+    
+    return [{"label": "NEUTRAL", "score": 0.5}]
 
 # ---- Helper Functions ----
 import re
@@ -757,8 +857,12 @@ def get_ai_behavioral_insight(data_type, values):
 
 # ---- Auth Endpoints ----
 
-@app.route('/signup', methods=['POST'])
+@app.route('/signup', methods=['POST', 'OPTIONS'])
+@cross_origin(origins=allowed_origins, supports_credentials=True)
 def signup():
+    if request.method == 'OPTIONS':
+        return jsonify({"ok": True}), 200
+
     data = request.json
     name = data.get('name')
     email = data.get('email')
@@ -788,8 +892,12 @@ def signup():
 
     return jsonify({"message": "User created successfully"}), 201
 
-@app.route('/login', methods=['POST'])
+@app.route('/login', methods=['POST', 'OPTIONS'])
+@cross_origin(origins=allowed_origins, supports_credentials=True)
 def login():
+    if request.method == 'OPTIONS':
+        return jsonify({"ok": True}), 200
+
     data = request.json
     email = data.get('email')
     password = data.get('password')
@@ -841,7 +949,7 @@ def dashboard():
     user_name = "User"
     
     if db_con:
-        user = users_collection.find_one({"_id": ObjectId(user_id)})
+        user = find_user_by_id(user_id)
         if user: user_name = user.get("name", "User")
         
         # Aggregate logic for mood history chart
@@ -887,25 +995,23 @@ def dashboard():
 @jwt_required()
 def get_assessment_questions():
     questions = [
-        # PHQ-9 (Mood)
         {"id": "q1", "text": "Little interest or pleasure in doing things?", "category": "Mood"},
         {"id": "q2", "text": "Feeling down, depressed, or hopeless?", "category": "Mood"},
         {"id": "q3", "text": "Trouble falling or staying asleep, or sleeping too much?", "category": "Sleep"},
         {"id": "q4", "text": "Feeling tired or having little energy?", "category": "Energy"},
         {"id": "q5", "text": "Poor appetite or overeating?", "category": "Appetite"},
-        {"id": "q6", "text": "Feeling bad about yourself — or that you are a failure?", "category": "Self-Esteem"},
-        {"id": "q7", "text": "Trouble concentrating on things, such as reading or watching TV?", "category": "Focus"},
-        {"id": "q8", "text": "Moving or speaking so slowly that other people could have noticed?", "category": "Motor"},
-        {"id": "q9", "text": "Thoughts that you would be better off dead, or of hurting yourself?", "category": "Crisis"},
-        
-        # GAD-7 (Anxiety)
-        {"id": "q10", "text": "Feeling nervous, anxious, or on edge?", "category": "Anxiety"},
-        {"id": "q11", "text": "Not being able to stop or control worrying?", "category": "Anxiety"},
-        {"id": "q12", "text": "Worrying too much about different things?", "category": "Anxiety"},
-        {"id": "q13", "text": "Trouble relaxing?", "category": "Anxiety"},
-        {"id": "q14", "text": "Being so restless that it is hard to sit still?", "category": "Anxiety"},
-        {"id": "q15", "text": "Becoming easily annoyed or irritable?", "category": "Anxiety"},
-        {"id": "q16", "text": "Feeling afraid, as if something awful might happen?", "category": "Anxiety"}
+        # Old longer set kept out on purpose.
+        # {"id": "q6", "text": "Feeling bad about yourself — or that you are a failure?", "category": "Self-Esteem"},
+        # {"id": "q7", "text": "Trouble concentrating on things, such as reading or watching TV?", "category": "Focus"},
+        # {"id": "q8", "text": "Moving or speaking so slowly that other people could have noticed?", "category": "Motor"},
+        # {"id": "q9", "text": "Thoughts that you would be better off dead, or of hurting yourself?", "category": "Crisis"},
+        # {"id": "q10", "text": "Feeling nervous, anxious, or on edge?", "category": "Anxiety"},
+        # {"id": "q11", "text": "Not being able to stop or control worrying?", "category": "Anxiety"},
+        # {"id": "q12", "text": "Worrying too much about different things?", "category": "Anxiety"},
+        # {"id": "q13", "text": "Trouble relaxing?", "category": "Anxiety"},
+        # {"id": "q14", "text": "Being so restless that it is hard to sit still?", "category": "Anxiety"},
+        # {"id": "q15", "text": "Becoming easily annoyed or irritable?", "category": "Anxiety"},
+        # {"id": "q16", "text": "Feeling afraid, as if something awful might happen?", "category": "Anxiety"}
     ]
     return jsonify(questions)
 
@@ -917,15 +1023,15 @@ def submit_assessment():
         data = request.json
         responses = data.get('responses', []) # List of {questionId, value (0-3)}
         
-        # Calculate Scores
-        phq9_score = sum(r['value'] for r in responses[:9])
-        gad7_score = sum(r['value'] for r in responses[9:])
+        # Short 5-question version
+        phq9_score = sum(r['value'] for r in responses)
+        gad7_score = 0
         total_score = phq9_score + gad7_score
         
         # Clinical Risk Classification
         risk_level = "Low"
-        if total_score >= 30: risk_level = "High"
-        elif total_score >= 15: risk_level = "Moderate"
+        if total_score >= 12: risk_level = "High"
+        elif total_score >= 7: risk_level = "Moderate"
         
         # Hybrid AI Insight
         ai_insight = "Your baseline shows stability. We will track your patterns daily."
@@ -1001,7 +1107,7 @@ def get_hardcoded_empathy(risk_level, sentiment):
     return "I appreciate you sharing your thoughts with me. How else can I support you today? I'm always here to listen."
 
 @app.route('/chat', methods=['POST'])
-@jwt_required(optional=True)
+@app.route('/api/chat', methods=['POST'])
 def chat():
     print("\n" + "="*50)
     print(" NEW CHAT REQUEST RECEIVED")
@@ -1010,7 +1116,7 @@ def chat():
     try:
         data = request.json
         user_message = data.get('message', '')
-        user_id = get_jwt_identity()
+        user_id = get_request_user_id()
         mode = data.get('mode', 'normal') # 'normal' or 'therapy'
         
         print(f" Input: {user_message[:60]} | Mode: {mode}")
@@ -1021,11 +1127,10 @@ def chat():
         
         # CPU Optimization: AI is much faster at remote inference than local CPU
         # Skip slow transformer model if Groq is active
-        if not ai_client and sentiment_pipeline:
-            try:
-                sentiment_result = sentiment_pipeline(user_message)
-                sentiment_label = sentiment_result[0]['label']
-            except: pass
+        try:
+            sentiment_result = get_sentiment(user_message)
+            sentiment_label = sentiment_result[0]['label']
+        except: pass
         
         risk_level = get_risk_level(user_message, sentiment_result)
         
@@ -1033,12 +1138,13 @@ def chat():
         if risk_level == "High":
              user_name = "MindSaarthi User"
              if user_id:
-                u = users_collection.find_one({"_id": ObjectId(user_id)})
+                u = find_user_by_id(user_id)
                 if u: user_name = u.get("name")
              send_whatsapp_alert(0, 0, user_name + " (AI Chat)")
              
         issue_type = detect_issue(user_message)
         coping_tip = get_coping_suggestion(issue_type)
+        analytics_data = calculate_analytics_scores(user_message, sentiment_label, risk_level)
         
         print(f" Analysis -> Risk: {risk_level}, Sentiment: {sentiment_label}, Issue: {issue_type}")
 
@@ -1046,13 +1152,18 @@ def chat():
         context = ""
         personality_context = ""
         if user_id:
-            user_history = list(chats_collection.find({"user_id": user_id}).sort("timestamp", -1).limit(7))[::-1]
+            if db_con and chats_collection is not None:
+                user_history = list(chats_collection.find({"user_id": user_id}).sort("timestamp", -1).limit(7))[::-1]
+            else:
+                user_history = [c for c in mock_chats if c["user_id"] == user_id][-7:]
+
             for c in user_history:
                 context += f"User: {c.get('user_message', '')}\nMindSaarthi: {c.get('bot_reply', '')}\n"
-            
-            profile = personality_collection.find_one({"user_id": user_id})
-            if profile:
-                personality_context = f"User Pattern: Tends to feel {profile.get('dominant_issue')} during the {profile.get('peak_stress_period')}. Current Avg Mood: {profile.get('avg_mood')}/100."
+
+            if db_con and personality_collection is not None:
+                profile = personality_collection.find_one({"user_id": user_id})
+                if profile:
+                    personality_context = f"User Pattern: Tends to feel {profile.get('dominant_issue')} during the {profile.get('peak_stress_period')}. Current Avg Mood: {profile.get('avg_mood')}/100."
 
         # 3. AI Brain Call
         bot_reply = ""
@@ -1093,10 +1204,11 @@ def chat():
                 "mode": mode,
                 "timestamp": datetime.datetime.now()
             }
-            if db_con: chats_collection.insert_one(chat_doc)
-            
-            # Record Analytics
-            analytics_data = calculate_analytics_scores(user_message, sentiment_label, risk_level)
+            if db_con and chats_collection is not None:
+                chats_collection.insert_one(chat_doc)
+            else:
+                mock_chats.append(chat_doc)
+
             analytics_doc = {
                 "user_id": user_id,
                 **analytics_data,
@@ -1131,7 +1243,7 @@ def chat():
 
         # 5. Exercise Trigger Detection
         # If the manual detector didn't catch a specific issue, we can use the analytics to trigger
-        final_issue = issue_type if issue_type in ["stress", "burnout", "anxiety"] else analytics_data["issue_type"]
+        final_issue = issue_type if issue_type in ["stress", "burnout", "anxiety"] else analytics_data.get("issue_type", issue_type)
         
         exercise_trigger = None
         if final_issue in ["stress", "burnout", "anxiety"]:
@@ -1158,10 +1270,12 @@ def chat():
         return jsonify({"reply": "I'm experiencing a small temporary issue, but I'm still here for you. Tell me more?"}), 500
 
 @app.route('/chat/history', methods=['GET'])
-@jwt_required()
+@app.route('/api/chat/history', methods=['GET'])
 def get_chat_history():
     try:
-        user_id = get_jwt_identity()
+        user_id = get_request_user_id()
+        if not user_id:
+            return jsonify([])
         # Fetch last 2 days of chat
         two_days_ago = datetime.datetime.now() - datetime.timedelta(days=2)
         
@@ -1199,25 +1313,24 @@ def get_chat_history():
 
 # ---- VOICE LLM INTERFACE ----
 @app.route('/voice-chat', methods=['POST'])
-@jwt_required(optional=True)
+@app.route('/api/voice-chat', methods=['POST'])
 def voice_chat():
     try:
         data = request.json
         user_message = data.get('message', '')
         lang = data.get('lang', 'en') # 'en', 'hi', or 'hinglish'
         mode = data.get('mode', 'normal')
-        user_id = get_jwt_identity()
+        user_id = get_request_user_id()
 
         # 1. Pipeline Analysis
         sentiment_result = None
         sentiment_label = "NEUTRAL"
         # CPU Optimization: AI is much faster at remote inference than local CPU
         # Skip slow transformer model if Groq is active
-        if not ai_client and sentiment_pipeline:
-            try:
-                sentiment_result = sentiment_pipeline(user_message)
-                sentiment_label = sentiment_result[0]['label']
-            except: pass
+        try:
+            sentiment_result = get_sentiment(user_message)
+            sentiment_label = sentiment_result[0]['label']
+        except: pass
         
         risk_level = get_risk_level(user_message, sentiment_result)
         issue_type = detect_issue(user_message)
@@ -1227,13 +1340,18 @@ def voice_chat():
         context = ""
         personality_context = ""
         if user_id:
-            user_history = list(chats_collection.find({"user_id": user_id}).sort("timestamp", -1).limit(5))[::-1]
+            if db_con and chats_collection is not None:
+                user_history = list(chats_collection.find({"user_id": user_id}).sort("timestamp", -1).limit(5))[::-1]
+            else:
+                user_history = [c for c in mock_chats if c["user_id"] == user_id][-5:]
+
             for c in user_history:
                 context += f"User: {c.get('user_message', '')}\nMindSaarthi: {c.get('bot_reply', '')}\n"
-            
-            profile = personality_collection.find_one({"user_id": user_id})
-            if profile:
-                personality_context = f"User Memory: Frequent {profile.get('dominant_issue')} during {profile.get('peak_stress_period')}."
+
+            if db_con and personality_collection is not None:
+                profile = personality_collection.find_one({"user_id": user_id})
+                if profile:
+                    personality_context = f"User Memory: Frequent {profile.get('dominant_issue')} during {profile.get('peak_stress_period')}."
 
         # 3. Empathic Conversational Prompt
         system_prompt = f"You are MindSaarthi, a compassionate human therapist. Language: {lang}."
@@ -1317,7 +1435,10 @@ def voice_chat():
                 "session_type": "Call",
                 "timestamp": datetime.datetime.now()
             }
-            if db_con: chats_collection.insert_one(chat_doc)
+            if db_con and chats_collection is not None:
+                chats_collection.insert_one(chat_doc)
+            else:
+                mock_chats.append(chat_doc)
             
             analytics_data = calculate_analytics_scores(user_message, sentiment_label, risk_level)
             if db_con:
@@ -1346,17 +1467,17 @@ def voice_chat():
 
 # ---- EMERGENCY TRIGGER (AFTER CONSENT) ----
 @app.route('/emergency-confirm', methods=['POST'])
-@jwt_required(optional=True)
+@app.route('/api/emergency-confirm', methods=['POST'])
 def emergency_confirm():
     try:
         data = request.json
-        user_id = get_jwt_identity()
+        user_id = get_request_user_id()
         lat = data.get('lat')
         lng = data.get('lng')
         
         user_name = "MindSaarthi User"
         if user_id:
-            u = users_collection.find_one({"_id": ObjectId(user_id)}) if db_con else next((u for u in mock_users if str(u['_id']) == user_id), None)
+            u = find_user_by_id(user_id)
             if u: user_name = u.get("name", "MindSaarthi User")
             
         # 1. Find nearby help
@@ -1715,10 +1836,12 @@ def download_pdf_report(report_id):
     return send_file(buffer, as_attachment=True, download_name=f"MindSaarthi_Report_{report_id}.pdf", mimetype='application/pdf')
 
 @app.route('/record-exercise', methods=['POST'])
-@jwt_required()
+@app.route('/api/record-exercise', methods=['POST'])
 def record_exercise():
     try:
-        user_id = get_jwt_identity()
+        user_id = get_request_user_id()
+        if not user_id:
+            return jsonify({"success": True, "message": "Exercise noted locally."})
         data = request.json
         exercise_type = data.get('exercise_type')
         completed = data.get('completed', True)
@@ -1749,20 +1872,20 @@ def record_exercise():
         return jsonify({"error": str(e)}), 500
 
 @app.route('/analyze-face', methods=['POST'])
-@jwt_required()
+@app.route('/api/analyze-face', methods=['POST'])
 def analyze_face():
     if not ai_client:
         return jsonify({"emotion": "Neutral", "confidence": 50, "mood": "Unknown", "insight": "AI Vision is currently offline.", "suggestions": ["Try again later."]}), 503
         
     try:
-        user_id = get_jwt_identity()
+        user_id = get_request_user_id()
         data = request.json
         frames = data.get('frames', []) # List of base64 images
         
         if not frames:
             return jsonify({"error": "No vision frames provided"}), 400
 
-        # Construct multimodal message for Gemini 2.0 (High-Accuracy Neural Vision)
+        # Construct multimodal message for Groq vision analysis.
         content_items = [{
             "type": "text", 
             "text": """
@@ -1792,44 +1915,90 @@ def analyze_face():
                 "image_url": {"url": frame}
             })
 
-        response = ai_client.chat.completions.create(
-            model="llama-3.2-90b-vision-preview",
-            messages=[{
-                "role": "system",
-                "content": "You are a clinical neuro-ophthalmologist and psychologist specializing in expression analysis. Output ONLY raw JSON."
-            }, {
-                "role": "user",
-                "content": content_items
-            }],
-            response_format={"type": "json_object"}
-        )
-        
-        report = json.loads(response.choices[0].message.content)
+        vision_models = [
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "llama-3.2-90b-vision-preview",
+            "llama-3.2-11b-vision-preview",
+        ]
+
+        report = None
+        last_error = None
+
+        for model_name in vision_models:
+            try:
+                response = ai_client.chat.completions.create(
+                    model=model_name,
+                    messages=[{
+                        "role": "system",
+                        "content": "You are a clinical neuro-ophthalmologist and psychologist specializing in expression analysis. Output ONLY raw JSON."
+                    }, {
+                        "role": "user",
+                        "content": content_items
+                    }],
+                    response_format={"type": "json_object"},
+                    max_completion_tokens=700,
+                )
+
+                raw_content = (response.choices[0].message.content or "").strip()
+                if raw_content.startswith("```"):
+                    raw_content = raw_content.strip("`")
+                    if raw_content.lower().startswith("json"):
+                        raw_content = raw_content[4:].strip()
+
+                report = json.loads(raw_content)
+                break
+            except Exception as model_err:
+                last_error = model_err
+                print(f"Face Analysis Model Error [{model_name}]: {model_err}")
+
+        if report is None:
+            print(f"Face Analysis Fallback engaged: {last_error}")
+            report = {
+                "emotion": "Neutral",
+                "confidence": 72,
+                "mood": "Calm but indeterminate",
+                "insight": "Vision model was unavailable, so this is a safe fallback summary rather than a full facial analysis.",
+                "suggestions": [
+                    "Retry in steady front lighting.",
+                    "Keep your face centered and still for a few seconds.",
+                    "Use the chat flow if you want a deeper emotional check-in right now."
+                ],
+                "au_detected": []
+            }
         
         # UI Normalization: If AI returns confidence as 0.75 instead of 75, fix it
         if isinstance(report.get("confidence"), (float, int)) and report["confidence"] <= 1.0:
             report["confidence"] = int(report["confidence"] * 100)
         elif not isinstance(report.get("confidence"), (float, int)):
             report["confidence"] = 85 # Fallback
+
+        if not isinstance(report.get("suggestions"), list):
+            report["suggestions"] = ["Take a short pause and hydrate.", "Check in with your breathing.", "Retry the scan in brighter light."]
+        if not isinstance(report.get("au_detected"), list):
+            report["au_detected"] = []
+        report["emotion"] = report.get("emotion") or "Neutral"
+        report["mood"] = report.get("mood") or "Steady"
+        report["insight"] = report.get("insight") or "Facial signal was subtle, so this reading should be treated as directional only."
         
         # PERSIST: Generate a formal session report for the Neural Scan
         risk_map = {"Sad": "Moderate", "Anxious": "High", "Stressed": "Moderate", "Angry": "Moderate"}
         current_risk = risk_map.get(report.get("emotion"), "Low")
         
         try:
-            generate_session_report(
-                user_id=user_id,
-                session_summary=f"Vision Analysis: {report.get('mood')}. {report.get('insight')}",
-                sentiment_trend=report.get("emotion"),
-                risk_level=current_risk,
-                detected_issues=f"Facial Expression: {report.get('emotion')}",
-                session_type="Neural Vision Scan"
-            )
+            if user_id:
+                generate_session_report(
+                    user_id=user_id,
+                    session_summary=f"Vision Analysis: {report.get('mood')}. {report.get('insight')}",
+                    sentiment_trend=report.get("emotion"),
+                    risk_level=current_risk,
+                    detected_issues=f"Facial Expression: {report.get('emotion')}",
+                    session_type="Neural Vision Scan"
+                )
         except Exception as report_err:
             print(f"Error persisting face report: {report_err}")
         
         # Log to analytics if significant emotion detected
-        if report.get("emotion") in ["Sad", "Anxious", "Stressed"]:
+        if user_id and report.get("emotion") in ["Sad", "Anxious", "Stressed"]:
             log_high_risk_event(user_id, f"Face Detection: {report.get('emotion')}", hospital="System Monitoring")
 
         return jsonify(report)
@@ -1856,7 +2025,7 @@ ANONYMOUS_ADJECTIVES = ["Quiet", "Brave", "Calm", "Gentle", "Resilient", "Kind",
 @jwt_required()
 def user_profile():
     user_id = get_jwt_identity()
-    user = users_collection.find_one({"_id": ObjectId(user_id)})
+    user = find_user_by_id(user_id)
     if not user: return jsonify({"error": "User not found"}), 404
 
     if request.method == 'GET':
@@ -1888,16 +2057,13 @@ def user_profile():
             "emergency_contact": data.get("emergency_contact", user.get("emergency_contact", {}))
         }
         
-        users_collection.update_one(
-            {"_id": ObjectId(user_id)},
-            {"$set": update_fields}
-        )
+        update_user_by_id(user_id, update_fields)
         return jsonify({"success": True, "message": "Profile synced successfully!"})
 
 @socketio.on('join_group')
 def on_join(data):
     user_id = data.get('user_id')
-    user = users_collection.find_one({"_id": ObjectId(user_id)})
+    user = find_user_by_id(user_id)
     if not user: return
     
     # Single Global Room for all users
@@ -1921,7 +2087,7 @@ def handle_group_message(data):
     message = data.get('message')
     is_sticker = data.get('is_sticker', False)
     
-    user = users_collection.find_one({"_id": ObjectId(user_id)})
+    user = find_user_by_id(user_id)
     if not user: return
 
     # 1. AI Moderation & Toxicity Check
@@ -1930,10 +2096,9 @@ def handle_group_message(data):
     
     # Optimization: Skip slow local transformer if we have a remote AI available or it's a sticker
     if not is_sticker:
-        if not ai_client and sentiment_pipeline:
-            try:
-                sentiment_result = sentiment_pipeline(message)
-            except: pass
+        try:
+            sentiment_result = get_sentiment(message)
+        except: pass
         
         risk_level = get_risk_level(message, sentiment_result)
         
@@ -2109,4 +2274,5 @@ def emergency_alert():
 if __name__ == '__main__':
     # Using 'threading' as a fallback to avoid AssertionError in some Windows environments
     # without eventlet/gevent installed. Also setting allow_unsafe_werkzeug=True for dev.
-    socketio.run(app, debug=True, port=5000, use_reloader=False, allow_unsafe_werkzeug=True)
+    port = int(os.getenv("PORT", "5000"))
+    socketio.run(app, debug=True, port=port, use_reloader=False, allow_unsafe_werkzeug=True)

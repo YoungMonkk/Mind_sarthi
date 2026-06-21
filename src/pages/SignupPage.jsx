@@ -96,7 +96,7 @@ const SignupPage = () => {
                         Learn More
                     </motion.button>
                 </motion.div>
-                <div className="absolute inset-0 bg-[url('https://grainy-gradients.vercel.app/noise.svg')] opacity-[0.03] mix-blend-overlay pointer-events-none" />
+                <div className="absolute inset-0 opacity-[0.06] mix-blend-overlay pointer-events-none bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.18),transparent_35%),radial-gradient(circle_at_bottom_right,rgba(255,29,36,0.14),transparent_30%)]" />
             </div>
 
             {/* RIGHT PANEL: AUTH FORM */}

@@ -96,7 +96,7 @@ const FaceAnalysis = ({ onComplete, onCancel }) => {
     speak("Scan successful. Deep analyzing expressions now.");
 
     try {
-      const resp = await api.post('/analyze-face', {
+      const resp = await api.post('/api/analyze-face', {
         frames: framesRef.current
       });
 
@@ -105,7 +105,7 @@ const FaceAnalysis = ({ onComplete, onCancel }) => {
       speak("Analysis complete. Here is your mental wellness report.");
     } catch (err) {
       console.error("AI Analysis Error:", err);
-      setError("AI Analysis failed. Please try again.");
+      setError(err.response?.data?.insight || err.response?.data?.error || "AI Analysis failed. Please try again.");
       setStatus("Ready");
     }
   };

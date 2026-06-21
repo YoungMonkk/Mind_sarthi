@@ -11,13 +11,6 @@ import {
 import io from 'socket.io-client';
 import ThemeToggle from '../components/common/ThemeToggle';
 
-// src/pages/GroupChatPage.jsx
-const socket = io(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
-    transports: ['websocket', 'polling'],
-    withCredentials: true
-});
-
-
 const stickers = [
     { id: 's1', emoji: '🐼', label: 'Peaceful Panda', color: 'bg-slate-100' },
     { id: 's2', emoji: '🐱', label: 'Zen Cat', color: 'bg-orange-100' },
@@ -42,12 +35,22 @@ const GroupChatPage = () => {
     const [showStickers, setShowStickers] = useState(false);
     const [groupStats, setGroupStats] = useState({ mood: 72, stress: 30 });
     const scrollRef = useRef(null);
+    const socketRef = useRef(null);
 
     useEffect(() => {
         if (!token) navigate('/login');
 
+        if (!socketRef.current) {
+            socketRef.current = io(import.meta.env.VITE_API_URL || window.location.origin, {
+                transports: ['websocket', 'polling'],
+                withCredentials: true
+            });
+        }
+
+        const socket = socketRef.current;
+
         // Fetch user profile for anonymous status
-        fetch('http://localhost:5000/user/profile', {
+        fetch('/user/profile', {
             headers: { 'Authorization': `Bearer ${token}` }
         })
             .then(res => res.json())
@@ -93,6 +96,8 @@ const GroupChatPage = () => {
             socket.off('moderation_alert');
             socket.off('crisis_alert');
             socket.off('new_reaction');
+            socket.disconnect();
+            socketRef.current = null;
         };
     }, [token, navigate, user?.id]);
 
@@ -106,7 +111,7 @@ const GroupChatPage = () => {
         if (e) e.preventDefault();
         if (!inputValue.trim()) return;
 
-        socket.emit('send_group_message', {
+        socketRef.current?.emit('send_group_message', {
             room: roomInfo.id,
             user_id: user?.id,
             message: inputValue
@@ -116,7 +121,7 @@ const GroupChatPage = () => {
     };
 
     const handleSendSticker = (sticker) => {
-        socket.emit('send_group_message', {
+        socketRef.current?.emit('send_group_message', {
             room: roomInfo.id,
             user_id: user?.id,
             message: sticker.id,
@@ -126,7 +131,7 @@ const GroupChatPage = () => {
     };
 
     const handleReaction = (msgId, type) => {
-        socket.emit('send_reaction', {
+        socketRef.current?.emit('send_reaction', {
             room: roomInfo.id,
             msg_id: msgId,
             type: type
@@ -144,7 +149,7 @@ const GroupChatPage = () => {
                 reader.readAsDataURL(e.data);
                 reader.onloadend = () => {
                     const base64data = reader.result.split(',')[1];
-                    socket.emit('voice_chunk', {
+                    socketRef.current?.emit('voice_chunk', {
                         room: roomInfo.id,
                         user_id: user?.id,
                         audio: base64data
@@ -171,7 +176,7 @@ const GroupChatPage = () => {
     const toggleAnonymous = async () => {
         const newVal = !anonymous;
         setAnonymous(newVal);
-        await fetch('http://localhost:5000/user/profile', {
+        await fetch('/user/profile', {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${token}`,

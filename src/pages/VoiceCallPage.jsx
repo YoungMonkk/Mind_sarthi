@@ -73,10 +73,25 @@ const VoiceCallPage = () => {
         };
 
         recognitionRef.current.onerror = (event) => {
-            console.error("Speech Recognition Error:", event.error);
-            if (event.error !== 'no-speech') {
+            if (event.error === 'no-speech' || event.error === 'aborted') {
                 setCallState('idle');
+                return;
             }
+
+            if (event.error === 'network') {
+                setLastAiMsg({ text: "Mic network shaky. Tap again.", risk: null });
+                setCallState('idle');
+                return;
+            }
+
+            if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                setLastAiMsg({ text: "Mic blocked. Allow mic.", risk: null });
+                setCallState('idle');
+                return;
+            }
+
+            console.warn("Speech recognition issue:", event.error);
+            setCallState('idle');
         };
 
         recognitionRef.current.onend = () => {
@@ -139,7 +154,7 @@ const VoiceCallPage = () => {
                 lang: detectedLang
             };
 
-            const response = await api.post('/voice-chat', payload);
+            const response = await api.post('/api/voice-chat', payload);
 
             if (response.data.audio_chunks && response.data.audio_chunks.length > 0) {
                 setCallState('speaking');

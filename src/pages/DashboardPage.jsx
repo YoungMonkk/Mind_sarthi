@@ -21,6 +21,7 @@ import api from '../api';
 import LogoImg from '../assets/mind-saarthi-logo.png';
 import PremiumCard from '../components/common/PremiumCard';
 import ThemeToggle from '../components/common/ThemeToggle';
+import SafeResponsiveChart from '../components/common/SafeResponsiveChart';
 import MemoryPalace from '../components/MemoryPalace';
 import { Sparkles as SparkleIcon, Maximize2, ClipboardCheck } from 'lucide-react';
 import InitialAssessment from '../components/InitialAssessment';
@@ -84,6 +85,21 @@ const DashboardPage = () => {
     const [editName, setEditName] = useState("");
     const [anonymousMode, setAnonymousMode] = useState(false);
     const [crisisAlerts, setCrisisAlerts] = useState(true);
+    const [chartsReady, setChartsReady] = useState(false);
+    const [showCharts, setShowCharts] = useState(false);
+
+    useEffect(() => {
+        setChartsReady(false);
+        const id = requestAnimationFrame(() => setChartsReady(true));
+        return () => cancelAnimationFrame(id);
+    }, [activeTab, loading]);
+
+    useEffect(() => {
+        const updateChartMode = () => setShowCharts(window.innerWidth >= 768);
+        updateChartMode();
+        window.addEventListener('resize', updateChartMode);
+        return () => window.removeEventListener('resize', updateChartMode);
+    }, []);
 
     const handleToggleSetting = async (field) => {
         let newVal;
@@ -170,24 +186,15 @@ const DashboardPage = () => {
                 const aRes = await api.get('/assessment/history');
                 setAssessmentHistory(aRes.data);
 
-                // 2. Load SECONDARY data in the background (Non-blocking)
-                const [rRes, pRes, riskRes, progRes, analyticsRes, insightsRes, scoreRes] = await Promise.all([
-                    api.get('/reports'),
-                    api.get('/plans'),
-                    api.get('/risk-history'),
-                    api.get('/daily-progress'),
-                    api.get('/analytics'),
-                    api.get('/user-insights'),
-                    api.get('/weekly-score')
-                ]);
-
-                setReports(rRes.data);
-                setPlans(pRes.data);
-                setRisks(riskRes.data);
-                setProgress(progRes.data);
-                setAnalytics(analyticsRes.data);
-                setUserInsights(insightsRes.data);
-                setWeeklyScore(scoreRes.data);
+                // 2. Load Convex dashboard bundle in one pass
+                const bootstrapRes = await api.get('/dashboard-bootstrap');
+                setReports(bootstrapRes.data.reports || []);
+                setPlans(bootstrapRes.data.plans || []);
+                setRisks(bootstrapRes.data.risks || []);
+                setProgress(bootstrapRes.data.progress || { tasks: [] });
+                setAnalytics(bootstrapRes.data.analytics || null);
+                setUserInsights(bootstrapRes.data.userInsights || null);
+                setWeeklyScore(bootstrapRes.data.weeklyScore || null);
 
             } catch (err) {
                 console.error("Data fetch error:", err);
@@ -803,8 +810,13 @@ const DashboardPage = () => {
                                             </div>
                                         </div>
 
-                                        <div className="h-[300px] w-full">
-                                            <ResponsiveContainer width="100%" height="100%">
+                                        <div className="h-[300px] w-full min-w-0">
+                                            {chartsReady && showCharts ? (
+                                            <SafeResponsiveChart
+                                                className="h-full w-full"
+                                                fallback={<div className="h-full rounded-3xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5" />}
+                                            >
+                                            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={300}>
                                                 <AreaChart data={displayChartData}>
                                                     <defs>
                                                         <linearGradient id="colorMood" x1="0" y1="0" x2="0" y2="1">
@@ -854,6 +866,13 @@ const DashboardPage = () => {
                                                     />
                                                 </AreaChart>
                                             </ResponsiveContainer>
+                                            </SafeResponsiveChart>
+                                            ) : (
+                                                <div className="h-full rounded-3xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5 p-6 flex flex-col justify-center">
+                                                    <p className="text-sm font-bold mb-2">Chart hidden on small screen.</p>
+                                                    <p className="text-xs opacity-60">Open on tablet or desktop for full analytics graph.</p>
+                                                </div>
+                                            )}
                                         </div>
 
                                         <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -891,8 +910,13 @@ const DashboardPage = () => {
                                                 </div>
                                             </div>
 
-                                            <div className="h-[200px] w-full mb-8">
-                                                <ResponsiveContainer width="100%" height="100%">
+                                            <div className="h-[200px] w-full mb-8 min-w-0">
+                                                {chartsReady && showCharts ? (
+                                                <SafeResponsiveChart
+                                                    className="h-full w-full"
+                                                    fallback={<div className="h-full rounded-3xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5" />}
+                                                >
+                                                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={200}>
                                                     <LineChart data={healthTrajectory || []}>
                                                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={darkMode ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)"} />
                                                         <XAxis dataKey="day" hide />
@@ -906,6 +930,12 @@ const DashboardPage = () => {
                                                         />
                                                     </LineChart>
                                                 </ResponsiveContainer>
+                                                </SafeResponsiveChart>
+                                                ) : (
+                                                    <div className="h-full rounded-3xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5 p-6 flex items-center">
+                                                        <p className="text-xs opacity-60">Forecast chart hidden on small screen.</p>
+                                                    </div>
+                                                )}
                                             </div>
 
                                             <div className="p-5 rounded-2xl bg-emerald-500 text-white shadow-xl shadow-emerald-500/20">
@@ -1288,8 +1318,13 @@ const DashboardPage = () => {
                                             <TrendingUp size={16} className="text-primary" /> Baseline Trend Analysis
                                         </h4>
                                     </div>
-                                    <div className="h-[350px] w-full -ml-8">
-                                        <ResponsiveContainer width="100%" height="100%">
+                                    <div className="h-[350px] w-full min-w-0">
+                                        {chartsReady && showCharts ? (
+                                        <SafeResponsiveChart
+                                            className="h-full w-full"
+                                            fallback={<div className="h-full rounded-3xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5" />}
+                                        >
+                                        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={350}>
                                             <LineChart data={assessmentHistory}>
                                                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.03)" />
                                                 <XAxis 
@@ -1306,6 +1341,12 @@ const DashboardPage = () => {
                                                 <Line type="monotone" dataKey="gad7_score" name="Anxiety (GAD-7)" stroke="#06b6d4" strokeWidth={4} dot={{ r: 6, fill: '#06b6d4' }} />
                                             </LineChart>
                                         </ResponsiveContainer>
+                                        </SafeResponsiveChart>
+                                        ) : (
+                                            <div className="h-full rounded-3xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5 p-6 flex items-center">
+                                                <p className="text-xs opacity-60">Assessment trend chart hidden on small screen.</p>
+                                            </div>
+                                        )}
                                     </div>
                                 </PremiumCard>
 
@@ -1575,7 +1616,11 @@ const DashboardPage = () => {
             />
 
             {!assessmentCompleted && (
-                <InitialAssessment onComplete={async () => {
+                <InitialAssessment onClose={() => {
+                    const today = new Date().toISOString().split('T')[0];
+                    localStorage.setItem('lastAssessmentDate', today);
+                    setAssessmentCompleted(true);
+                }} onComplete={async () => {
                     const today = new Date().toISOString().split('T')[0];
                     localStorage.setItem('lastAssessmentDate', today);
                     setAssessmentCompleted(true);
